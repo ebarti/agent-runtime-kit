@@ -895,7 +895,7 @@ def _probe_codex(*, version: str | None, scope: str) -> BehaviorProbeResult:
     package = "openai-codex"
     try:
         module = importlib.import_module("openai_codex")
-        run_params = set(inspect.signature(module.AsyncThread.run).parameters)
+        run_params = set(inspect.signature(module.AsyncThread.turn).parameters)
         start_params = set(inspect.signature(module.AsyncCodex.thread_start).parameters)
     except Exception as exc:
         return _failed(package, version, scope, "adapter-contract", exc)
@@ -987,6 +987,33 @@ def _configuration_contract_cases(package: str) -> tuple[list[str], list[str]]:
             values = turn.model_dump(mode="json", by_alias=True)
             if values["effort"] != "xhigh" or values["outputSchema"] != {"type": "object"}:
                 raise ValueError("reasoning effort or schema was not preserved")
+            cases.append("codex-terminal-error-info")
+            if not callable(sdk.AsyncTurnHandle.stream):
+                raise ValueError("Codex turn handles cannot stream notifications")
+            error_info = (
+                "projectSpendLimitExceeded"
+                if hasattr(wire.CodexErrorInfoValue, "project_spend_limit_exceeded")
+                else "rateLimitExceeded"
+            )
+            completed = wire.TurnCompletedNotification.model_validate(
+                {
+                    "threadId": "test-thread",
+                    "turn": {
+                        "id": "test-turn",
+                        "status": "failed",
+                        "items": [],
+                        "error": {
+                            "message": "Project spend limit reached",
+                            "codexErrorInfo": error_info,
+                        },
+                    },
+                }
+            )
+            turn_error = completed.turn.error
+            if turn_error is None or turn_error.codex_error_info is None:
+                raise ValueError("terminal error information was not preserved")
+            if turn_error.codex_error_info.model_dump(mode="json", by_alias=True) != error_info:
+                raise ValueError("terminal error code changed during wire decoding")
     except Exception as exc:
         # These values are fixed fixtures, but keep diagnostics free of local paths.
         failures.append(f"{cases[-1] if cases else package}:{type(exc).__name__}")
@@ -1377,7 +1404,7 @@ _PROBE_SCRIPT = (
             )]
         elif package == "openai-codex":
             module = importlib.import_module("openai_codex")
-            run_params = set(inspect.signature(module.AsyncThread.run).parameters)
+            run_params = set(inspect.signature(module.AsyncThread.turn).parameters)
             start_params = set(inspect.signature(module.AsyncCodex.thread_start).parameters)
             expected_run = {"cwd", "model", "approval_mode", "sandbox", "output_schema", "effort"}
             expected_start = {"developer_instructions", "cwd", "model", "approval_mode", "sandbox"}

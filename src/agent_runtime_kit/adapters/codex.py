@@ -8,6 +8,7 @@ import logging
 import os
 import sys
 from collections.abc import Mapping
+from contextlib import aclosing
 from pathlib import Path
 from typing import Any
 
@@ -347,10 +348,7 @@ class CodexAgentRuntime:
             await safe_emit(task, task_failed_event(task, self.kind, error=str(exc)))
             raise
 
-        # Codex is non-streaming, so tool calls are parsed from the final TurnResult.
-        # Emit them as events anyway so an observability sink sees the same tool
-        # activity here as it does from the streaming Claude/Antigravity adapters,
-        # instead of only in result.tool_calls.
+        # Emit audits after collection in turn order, as returned in result.tool_calls.
         for audit in result.tool_calls:
             await safe_emit(
                 task,
@@ -583,10 +581,14 @@ class CodexAgentRuntime:
         effort = task.reasoning_effort or metadata_str(task.metadata, "reasoning_effort")
         if effort:
             run_kwargs["effort"] = effort
+        start_turn = getattr(thread, "turn", None)
+        invoke = start_turn if callable(start_turn) else thread.run
         run_supported, run_dropped = filter_supported_kwargs(
-            thread.run, run_kwargs, required=_SECURITY_KWARGS, kind=self.kind
+            invoke, run_kwargs, required=_SECURITY_KWARGS, kind=self.kind
         )
-        raw_result = await thread.run(task.goal, **run_supported)
+        raw_result = await invoke(task.goal, **run_supported)
+        if callable(start_turn):
+            raw_result = await _collect_turn_result(raw_result)
         return thread, raw_result, dropped + [k for k in run_dropped if k not in dropped]
 
     async def _persistent_codex_client(
@@ -666,6 +668,32 @@ class CodexAgentRuntime:
         return await codex.thread_start(**supported), dropped
 
 
+async def _collect_turn_result(handle: Any) -> dict[str, Any]:
+    # AsyncThread.run() raises with only the message on a failed turn. The
+    # public turn stream retains the terminal status and structured error.
+    items: list[Any] = []
+    usage = None
+    async with aclosing(handle.stream()) as stream:
+        async for event in stream:
+            payload = event.payload
+            if event.method == "turn/completed":
+                turn = payload.turn
+                if field_value(turn, "id") == handle.id:
+                    return {
+                        "status": field_value(turn, "status"),
+                        "error": field_value(turn, "error"),
+                        "final_response": field_value(_final_answer_item(items), "text"),
+                        "items": items,
+                        "usage": usage,
+                    }
+            elif field_value(payload, "turn_id") == handle.id:
+                if event.method == "item/completed":
+                    items.append(payload.item)
+                elif event.method == "thread/tokenUsage/updated":
+                    usage = payload.token_usage
+    raise RuntimeError("turn completed event not received")
+
+
 def _translate_run_result(
     task: AgentTask,
     raw_result: Any,
@@ -717,36 +745,26 @@ def _translate_run_result(
                 metadata=metadata,
             )
 
-    if status == "failed":
-        return AgentResult(
-            output=output,
-            finish_reason="failed",
-            error=_turn_error(raw_result) or "Codex turn failed",
-            usage=usage,
-            tool_calls=tool_calls,
-            session_id=session_id,
-            rounds=1,
-            metadata=metadata,
+    if status and status != "completed":
+        # Unknown or non-terminal statuses fail closed, even with partial output.
+        turn_error = field_value(raw_result, "error")
+        info = field_value(
+            turn_error, "codex_error_info", field_value(turn_error, "codexErrorInfo")
         )
-    if status == "interrupted":
+        if info is not None:
+            model_dump = getattr(info, "model_dump", None)
+            metadata["codex_error_info"] = (
+                model_dump(mode="json", by_alias=True) if callable(model_dump) else info
+            )
+        message = field_value(turn_error, "message")
+        fallback = {
+            "failed": "Codex turn failed",
+            "interrupted": "Codex turn interrupted",
+        }.get(status, f"Codex turn ended with unexpected status {status!r}")
         return AgentResult(
             output=output,
-            finish_reason="interrupted",
-            error=_turn_error(raw_result) or "Codex turn interrupted",
-            usage=usage,
-            tool_calls=tool_calls,
-            session_id=session_id,
-            rounds=1,
-            metadata=metadata,
-        )
-    if status not in (None, "", "completed"):
-        # Fail closed on any other status: the SDK's non-terminal "inProgress" and
-        # whatever statuses a future SDK adds must not read as success with partial
-        # output (mirrors Antigravity, where unknown stop reasons map to failed).
-        return AgentResult(
-            output=output,
-            finish_reason="failed",
-            error=_turn_error(raw_result) or f"Codex turn ended with unexpected status {status!r}",
+            finish_reason="interrupted" if status == "interrupted" else "failed",
+            error=str(message) if message else fallback,
             usage=usage,
             tool_calls=tool_calls,
             session_id=session_id,
@@ -806,34 +824,28 @@ def _status_value(status: Any) -> str | None:
     return str(getattr(status, "value", status) or "")
 
 
-def _final_answer_moderation(items: Any) -> Mapping[str, Any] | None:
-    # Match the SDK's final_response selection: the last final_answer takes
-    # precedence over the last unphased message, regardless of commentary.
+def _final_answer_item(items: Any) -> Any:
+    # Follow the SDK answer selection for both text and moderation.
     if not isinstance(items, (list, tuple)):
         return None
-    selected = None
+    unphased = None
     for wrapper in reversed(items):
         item = field_value(wrapper, "root", wrapper)
         if field_value(item, "type") != "agentMessage":
             continue
         phase = _status_value(field_value(item, "phase"))
         if phase == "final_answer":
-            selected = item
-            break
-        if phase is None and selected is None:
-            selected = item
-    moderation = field_value(selected, "moderation")
+            return item
+        if phase is None and unphased is None:
+            unphased = item
+    return unphased
+
+
+def _final_answer_moderation(items: Any) -> Mapping[str, Any] | None:
+    moderation = field_value(_final_answer_item(items), "moderation")
     if moderation is None or isinstance(moderation, Mapping):
         return moderation
     return dict(moderation.model_dump(mode="json", by_alias=True))
-
-
-def _turn_error(raw_result: Any) -> str | None:
-    error = field_value(raw_result, "error")
-    if error is None:
-        return None
-    message = field_value(error, "message")
-    return str(message) if message else None
 
 
 def _tool_audits(items: Any) -> list[ToolCallAudit]:

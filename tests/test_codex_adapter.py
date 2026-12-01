@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from importlib.metadata import version
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from packaging.version import Version
 
 from agent_runtime_kit import (
     AgentRuntimeKind,
@@ -76,6 +80,25 @@ class FakeThread:
                 }
             },
         }
+
+
+class FakeTurnHandle:
+    id = "turn-active"
+
+    def __init__(self, *notifications: object) -> None:
+        self.notifications = notifications
+        self.closed = False
+
+    async def stream(self) -> AsyncIterator[object]:
+        try:
+            for notification in self.notifications:
+                yield notification
+        finally:
+            self.closed = True
+
+
+def turn_notification(method: str, **payload: object) -> SimpleNamespace:
+    return SimpleNamespace(method=method, payload=SimpleNamespace(**payload))
 
 
 class FakeCodex:
@@ -1188,6 +1211,95 @@ async def test_codex_empty_completion_without_tool_calls_fails() -> None:
     assert result.finish_reason == "failed"
     assert result.rounds == 1
     assert result.error is not None
+
+
+@pytest.mark.asyncio
+async def test_codex_collects_only_active_turn_notifications(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    turn_id = FakeTurnHandle.id
+    handle = FakeTurnHandle(
+        turn_notification("turn/completed", turn={"id": "unrelated", "status": "failed"}),
+        turn_notification(
+            "item/completed",
+            turn_id=turn_id,
+            item={"type": "agentMessage", "phase": "final_answer", "text": '{"ready":true}'},
+        ),
+        turn_notification(
+            "item/completed",
+            turn_id="unrelated",
+            item={"type": "agentMessage", "phase": "final_answer", "text": "unrelated"},
+        ),
+        turn_notification(
+            "thread/tokenUsage/updated",
+            turn_id=turn_id,
+            token_usage={"total": {"output_tokens": 9}},
+        ),
+        turn_notification("turn/completed", turn={"id": turn_id, "status": "completed"}),
+    )
+    monkeypatch.setattr(FakeThread, "turn", FakeThread.run, raising=False)
+    task = AgentTask(
+        goal="Return a ready flag",
+        permissions=PermissionProfile(
+            mode=PermissionMode.STRICT, filesystem=FilesystemAccess.READ_ONLY
+        ),
+        output_schema={"type": "object"},
+    )
+
+    result = await make_runtime(handle).run(task)
+
+    assert result.parsed_output == {"ready": True}
+    assert result.usage.output_tokens == 9
+    assert FakeThread.last_run_kwargs == {
+        "cwd": None,
+        "approval_mode": "deny_all",
+        "sandbox": "read-only",
+        "output_schema": {"type": "object"},
+    }
+    assert handle.closed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("error_info", "requires_scoped_limits"),
+    [
+        ("apiKeySpendLimitExceeded", True),
+        ("projectSpendLimitExceeded", True),
+        ("organizationSpendLimitExceeded", True),
+        ({"httpConnectionFailed": {"httpStatusCode": 502}}, False),
+    ],
+)
+async def test_codex_preserves_terminal_wire_error(
+    monkeypatch: pytest.MonkeyPatch, error_info: object, requires_scoped_limits: bool
+) -> None:
+    wire = pytest.importorskip("openai_codex.generated.v2_all")
+    if requires_scoped_limits and Version(version("openai-codex")) < Version("0.172.0"):
+        pytest.skip("Scoped spend limits were introduced in Codex SDK 0.172.0")
+    notification = wire.TurnCompletedNotification.model_validate(
+        {
+            "threadId": "thread-new",
+            "turn": {
+                "id": FakeTurnHandle.id,
+                "status": "failed",
+                "items": [],
+                "error": {
+                    "message": "Provider could not complete the turn",
+                    "codexErrorInfo": error_info,
+                },
+            },
+        }
+    )
+    handle = FakeTurnHandle(SimpleNamespace(method="turn/completed", payload=notification))
+    monkeypatch.setattr(FakeThread, "turn", FakeThread.run, raising=False)
+    sink = RecordingEventSink()
+
+    result = await make_runtime(handle).run(AgentTask(goal="x", event_sink=sink))
+
+    assert result.finish_reason == "failed"
+    assert result.error == "Provider could not complete the turn"
+    assert result.metadata["codex_error_info"] == error_info
+    assert [event["name"] for event in sink.events] == ["agent.task.started", "agent.task.failed"]
+    assert handle.closed
 
 
 @pytest.mark.asyncio
