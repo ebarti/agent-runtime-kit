@@ -178,10 +178,16 @@ returns empty output with a failed or interrupted status. A `show` instruction p
 answer and any presentation annotations.
 Approval mode follows `PermissionMode`: `STRICT`/`CAUTIOUS` → `deny_all` (never
 escalate beyond the sandbox), `DEFAULT`/`PERMISSIVE` → `auto_review`
-(escalations auto-adjudicated). Tool audits are parsed from `TurnResult.items`
-(command executions, MCP tool calls, dynamic tool calls, web searches), and a
-`TurnResult.status` of `failed`/`interrupted` maps to the matching
-`finish_reason`. Audits are best effort: live checks with SDK/CLI `0.160.0`
+(escalations auto-adjudicated). A terminal turn status of `failed` or
+`interrupted` maps to the matching
+`finish_reason`. The provider message is available as `AgentResult.error`,
+and the SDK's `codexErrorInfo` is available as a JSON value in
+`AgentResult.metadata["codex_error_info"]` when supplied. Codex 0.172.0 identifies
+API key, project, and organization spend limits with distinct error codes.
+SDK setup and transport failures raise exceptions.
+
+Tool audits use the SDK's completed item notifications for command executions,
+MCP calls, dynamic tools, and web searches. Live checks with SDK/CLI `0.160.0`
 and `0.163.0` observed a nested Code Mode `exec` call in the session log that
 was absent from both `TurnResult.items` and the supported thread-read response, while a direct
 shell call produced normal command items. An empty `tool_calls` tuple therefore
