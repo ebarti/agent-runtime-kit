@@ -35,9 +35,7 @@ a fresh worktree with a unique path. For an upgrade, create one unique branch;
 for report-only isolation, use a detached worktree. Keep using that worktree
 when later reruns contain this workflow's own reviewed edits.
 
-Announce the selected checkout and base. If repository instructions mention a
-GSD command that is not installed, record the plan with an available planning
-mechanism and continue the authorized work; do not wait for a missing wrapper.
+Announce the selected checkout and base.
 
 Use `codex-agent-sdk` unless the user selected another runtime. Its AI stages
 default to `gpt-6.1-sol` with `reasoning_effort=max`. Match the extra:

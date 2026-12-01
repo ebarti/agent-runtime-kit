@@ -1,5 +1,3 @@
-<!-- GSD:project-start source:PROJECT.md -->
-
 ## Project
 
 **agent-runtime-kit**
@@ -43,9 +41,6 @@ capabilities needed for real work.
 
 - **Authentication**: Stay within supported vendor SDK authentication
   mechanisms; do not build brittle local credential scraping into the core.
-<!-- GSD:project-end -->
-
-<!-- GSD:stack-start source:research/STACK.md -->
 
 ## Technology Stack
 
@@ -143,57 +138,16 @@ capabilities needed for real work.
 - `~/Github/mestre/pyproject.toml` - current Mestre dependency pins.
 - `~/Github/mestre/mestre/vendor_lane/*` - current source implementation to extract from.
 
-<!-- GSD:stack-end -->
-
-<!-- GSD:conventions-start source:CONVENTIONS.md -->
-
 ## Conventions
 
 Conventions not yet established. Will populate as patterns emerge during development.
-<!-- GSD:conventions-end -->
-
-<!-- GSD:architecture-start source:ARCHITECTURE.md -->
 
 ## Architecture
 
 Architecture not yet mapped. Follow existing patterns found in the codebase.
-<!-- GSD:architecture-end -->
-
-<!-- GSD:skills-start source:skills/ -->
 
 ## Project Skills
 
 - `.codex/skills/agent-runtime-kit-upgrade/SKILL.md` owns the report-first,
   no-cooloff vendor SDK discovery and upgrade workflow. Use it for SDK
   freshness checks, compatibility repairs, local upgrades, and upgrade PRs.
-<!-- GSD:skills-end -->
-
-<!-- GSD:workflow-start source:GSD defaults -->
-
-## GSD Workflow Enforcement
-
-Before using Edit, Write, or other file-changing tools, start work through a GSD command when a GSD entry point is actually installed so planning artifacts and execution context stay in sync.
-
-Use these entry points:
-
-- `/gsd-quick` for small fixes, doc updates, and ad-hoc tasks
-- `/gsd-debug` for investigation and bug fixing
-- `/gsd-execute-phase` for planned phase work
-
-If none of these entry points is installed, do not fabricate or wait indefinitely
-for a nonexistent wrapper. For an explicitly authorized change, record the plan
-with the available task-planning mechanism, make the scoped edit, and validate it
-with the repository's normal tests. Report that fallback in the handoff.
-
-Do not make direct repo edits outside an available GSD workflow unless the user
-explicitly asks to bypass it or the unavailable-entry-point fallback above
-applies.
-<!-- GSD:workflow-end -->
-
-<!-- GSD:profile-start -->
-
-## Developer Profile
-
-> Profile not yet configured. Run `/gsd-profile-user` to generate your developer profile.
-> This section is managed by `generate-claude-profile` -- do not edit manually.
-<!-- GSD:profile-end -->

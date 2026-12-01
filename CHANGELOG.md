@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.5.8 - 2026-12-01
+
+### Changed
+
+- Updated the tested Claude Agent SDK to `0.2.189` with bundled Claude Code
+  `2.1.332`, and the Codex SDK and its bundled CLI to `0.172.0`. The supported
+  Codex SDK range is now `>=0.157.1,<0.173`.
+
+### Fixed
+
+- Codex preserves the provider message and structured error code on failed
+  turns. The code is available in `AgentResult.metadata["codex_error_info"]`
+  and distinguishes API-key, project, and organization spend limits.
+
 ## 0.5.7 - 2026-11-20
 
 ### Added
