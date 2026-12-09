@@ -45,15 +45,16 @@ dependencies = ["jsonschema>=4.18,<5", "tomli>=2,<3; python_version < '3.11'"]
 # breaking changes within a minor series, so cap each at the next minor to protect
 # already-installed users from a surprise vendor release. The sdk-evolution agent
 # raises these deliberately after verifying a new version.
-claude = ["claude-agent-sdk>=0.2.87,<0.3"]
+# 0.2.190 keeps task-supplied option values distinct from CLI flags.
+claude = ["claude-agent-sdk>=0.2.190,<0.3"]
 # 0.157.1 is the minimum SDK and CLI pair for native named profiles. Earlier
 # bundled CLIs do not enforce every profile rule needed by restricted runtimes.
-codex = ["openai-codex>=0.157.1,<0.173"]
+codex = ["openai-codex>=0.157.1,<0.176"]
 antigravity = ["google-antigravity>=0.1.2,<0.2"]
 all = [
-    "claude-agent-sdk>=0.2.87,<0.3",
+    "claude-agent-sdk>=0.2.190,<0.3",
     "google-antigravity>=0.1.2,<0.2",
-    "openai-codex>=0.157.1,<0.173",
+    "openai-codex>=0.157.1,<0.176",
 ]
 
 [project.urls]

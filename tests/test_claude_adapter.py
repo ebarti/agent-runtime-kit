@@ -1096,6 +1096,51 @@ async def test_claude_failed_uses_errors_list() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("exit_kind", ["reported", "different-turn", "transport", "startup"])
+async def test_claude_preserves_reported_failure_on_cli_exit(exit_kind: str) -> None:
+    sdk = pytest.importorskip("claude_agent_sdk")
+    frame = {
+        "subtype": "error_during_execution",
+        "duration_ms": 1,
+        "duration_api_ms": 1,
+        "is_error": True,
+        "num_turns": 2,
+        "session_id": "session-1",
+        "uuid": "result-1",
+        "errors": ["Action could not be checked"],
+        "usage": {"input_tokens": 19},
+    }
+    error_data = {"type": "result", **frame}
+    if exit_kind == "different-turn":
+        error_data["uuid"] = "result-2"
+    exc = (
+        sdk.ProcessError("transport failed", exit_code=1)
+        if exit_kind == "transport"
+        else sdk.ResultError("CLI exited", data=error_data, exit_code=1)
+    )
+
+    async def query(**kwargs):
+        if exit_kind != "startup":
+            yield sdk.ResultMessage(**frame)
+        raise exc
+
+    sink = RecordingEventSink()
+    runtime = ClaudeAgentRuntime(query_func=query, options_cls=FakeClaudeOptions)
+    task = AgentTask(goal="test", event_sink=sink, output_schema={"type": "object"})
+    if exit_kind == "reported":
+        result = await runtime.run(task)
+        assert result.finish_reason == "failed"
+        assert result.error == "Action could not be checked"
+        assert (result.session_id, result.rounds, result.usage.input_tokens) == ("session-1", 2, 19)
+        assert not result.parsed_output_available
+    else:
+        with pytest.raises(type(exc)) as failure:
+            await runtime.run(task)
+        assert failure.value is exc
+    assert [event["name"] for event in sink.events] == ["agent.task.started", "agent.task.failed"]
+
+
+@pytest.mark.asyncio
 async def test_claude_rejects_network() -> None:
     runtime = ClaudeAgentRuntime(
         query_func=make_query([assistant("ok"), result_message()]),

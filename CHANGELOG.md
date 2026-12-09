@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- The Claude extra now requires SDK `0.2.190` or later for its CLI argument
+  handling. The tested version bundles Claude Code `2.1.337`.
+- Updated the tested Codex SDK and its required CLI to `0.175.0` and widened
+  the SDK range to `>=0.157.1,<0.176`.
+
+### Fixed
+
+- A one-shot Claude task that reports a terminal error before exiting now
+  returns its failed result with the provider's error, usage, and session ID.
+
 ## 0.5.8 - 2026-12-01
 
 ### Changed
