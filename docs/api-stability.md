@@ -88,7 +88,7 @@ import the names from the top-level package instead.
 ## Vendor SDK version policy
 
 The vendor SDK extras are pinned with cautious upper bounds (e.g.
-`claude-agent-sdk>=0.2.87,<0.3`) because those SDKs are themselves pre-1.0 and
+`claude-agent-sdk>=0.2.190,<0.3`) because those SDKs are themselves pre-1.0 and
 have shipped breaking changes within a minor series. The bounds are raised
 deliberately — after the contract tests and the SDK-evolution agent verify a new
 version — rather than left unbounded. A weekly CI lane installs the latest vendor

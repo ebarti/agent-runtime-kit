@@ -501,14 +501,40 @@ async def _iter_messages(candidate: Any) -> AsyncIterator[Any]:
     if inspect.isawaitable(candidate):
         candidate = await candidate
     if hasattr(candidate, "__aiter__"):
-        async for item in candidate:
-            yield item
+        last_result = None
+        try:
+            async for item in candidate:
+                if _message_type(item) in {"ResultMessage", "result"}:
+                    last_result = item
+                yield item
+        except Exception as exc:
+            if not _matches_reported_error(exc, last_result):
+                raise
         return
     if isinstance(candidate, Iterable) and not isinstance(candidate, bytes | str | Mapping):
         for item in candidate:
             yield item
         return
     yield candidate
+
+
+def _matches_reported_error(exc: Exception, message: Any) -> bool:
+    # query() yields the terminal result, then raises ResultError when the CLI
+    # exits nonzero. Only suppress the duplicate for that same failed turn.
+    if not field_value(message, "is_error", False):
+        return False
+    try:
+        from claude_agent_sdk import ResultError
+    except ImportError:
+        return False
+    return (
+        isinstance(exc, ResultError)
+        and exc.data.get("is_error") is True
+        and all(
+            field_value(message, key) == exc.data.get(key)
+            for key in ("uuid", "session_id", "subtype", "terminal_reason", "errors", "result")
+        )
+    )
 
 
 def _translate_messages(

@@ -121,6 +121,9 @@ error if the installed SDK stops accepting `max_budget_usd`, so a spend cap
 can never silently vanish). It streams
 incremental output and tool events while the SDK runs, and sets
 `finish_reason="max_turns"` when a turn is truncated by the max-turns limit.
+If a one-shot query yields a failed turn and raises the corresponding SDK
+`ResultError` on exit, the adapter returns that turn's finish reason, error,
+usage, and session ID. Startup and transport errors propagate to the caller.
 The effective vendor `permission_mode` is reported in
 `AgentResult.metadata["permission_mode"]`.
 `permissions.network` has no SDK surface and is rejected with a typed error.
@@ -158,14 +161,11 @@ result, including when a background turn takes in that prompt. An ambiguous
 terminal result raises `AgentRuntimeError`. Older SDKs use their single-response
 iterator.
 
-With Claude Agent SDK 0.2.158 or newer, pass
-`ClaudeAgentRuntime(verbatim_prompts=True)` when goals contain composed or
-third-party text. This opts into the SDK's literal prompt delivery: `@path`
+Pass `ClaudeAgentRuntime(verbatim_prompts=True)` when goals contain composed
+or third-party text. This opts into the SDK's literal prompt delivery: `@path`
 mentions and slash commands are not expanded or dispatched. The default stays
-`False`. An older SDK that cannot accept the requested option raises
-`UnsupportedTaskInputError` before dispatch. The bundled Claude CLI must be
-2.1.248 or newer; older custom CLIs may ignore the option. Verbatim delivery also
-skips the CLI's initial attachment pass, including MCP mentions, nested
+`False`. A custom Claude CLI must be 2.1.248 or newer to honor the option.
+Verbatim delivery also skips the CLI's initial attachment pass, including MCP mentions, nested
 `CLAUDE.md`/rules, and skill/tool listings; some context arrives after the first
 tool call instead. It applies to both one-shot and reused-process execution.
 
