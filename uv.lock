@@ -28,7 +28,7 @@ wheels = [
 
 [[package]]
 name = "agent-runtime-kit"
-version = "0.5.8"
+version = "0.5.9"
 source = { editable = "." }
 dependencies = [
     { name = "jsonschema" },

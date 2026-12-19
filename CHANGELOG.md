@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 0.5.9 - 2026-12-19
+
 ### Added
 
 - Reused Claude clients can opt into `wait_for_background_agents=True` with
