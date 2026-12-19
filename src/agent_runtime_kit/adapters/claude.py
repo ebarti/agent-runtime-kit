@@ -12,7 +12,11 @@ from typing import Any
 from uuid import uuid4
 
 from agent_runtime_kit._control import RuntimeTaskController
-from agent_runtime_kit._errors import AgentRuntimeError, AgentRuntimeUnavailableError
+from agent_runtime_kit._errors import (
+    AgentRuntimeError,
+    AgentRuntimeUnavailableError,
+    UnsupportedTaskInputError,
+)
 from agent_runtime_kit._types import (
     AgentCapabilities,
     AgentResult,
@@ -92,7 +96,10 @@ class ClaudeAgentRuntime:
         options_cls: Any | None = None,
         client_cls: Any | None = None,
         reuse_process: bool = False,
+        wait_for_background_agents: bool = False,
     ) -> None:
+        if wait_for_background_agents and not reuse_process:
+            raise ValueError("wait_for_background_agents requires reuse_process=True")
         self._default_model = default_model
         self._supported_models = validate_model_configuration(
             default_model, supported_models
@@ -103,6 +110,7 @@ class ClaudeAgentRuntime:
         self._options_cls = options_cls
         self._client_cls = client_cls
         self._reuse_process = reuse_process
+        self._wait_for_background_agents = wait_for_background_agents
         self._client: Any | None = None
         self._client_key: tuple[Any, ...] | None = None
         self._sdk_process_start_count = 0
@@ -295,7 +303,9 @@ class ClaudeAgentRuntime:
                     options,
                     key=key,
                 )
-                async for message in _client_response(client, task):
+                async for message in _client_response(
+                    client, task, wait_for_background_agents=self._wait_for_background_agents
+                ):
                     await stream.consume(message)
             except BaseException:
                 # Evict the client on any non-normal exit — including
@@ -414,6 +424,8 @@ class ClaudeAgentRuntime:
             kwargs["setting_sources"] = [str(item) for item in setting_sources]
         if self._verbatim_prompts:
             kwargs["verbatim_prompts"] = True
+        if self._wait_for_background_agents:
+            kwargs["wait_for_background_agents"] = True
         # Security posture must fail closed under vendor drift: the permission
         # mode always, and the tool filters whenever the task requested any.
         required = {"permission_mode": "permissions"}
@@ -427,6 +439,8 @@ class ClaudeAgentRuntime:
             # An explicit request to disable prompt expansion must never be
             # silently dropped by an older or drifted SDK.
             required["verbatim_prompts"] = "verbatim_prompts"
+        if self._wait_for_background_agents:
+            required["wait_for_background_agents"] = "wait_for_background_agents"
         supported, dropped = filter_supported_kwargs(
             options_cls, kwargs, required=required, kind=self.kind
         )
@@ -501,14 +515,40 @@ async def _iter_messages(candidate: Any) -> AsyncIterator[Any]:
     if inspect.isawaitable(candidate):
         candidate = await candidate
     if hasattr(candidate, "__aiter__"):
-        async for item in candidate:
-            yield item
+        last_result = None
+        try:
+            async for item in candidate:
+                if _message_type(item) in {"ResultMessage", "result"}:
+                    last_result = item
+                yield item
+        except Exception as exc:
+            if not _matches_reported_error(exc, last_result):
+                raise
         return
     if isinstance(candidate, Iterable) and not isinstance(candidate, bytes | str | Mapping):
         for item in candidate:
             yield item
         return
     yield candidate
+
+
+def _matches_reported_error(exc: Exception, message: Any) -> bool:
+    # query() yields the terminal result, then raises ResultError when the CLI
+    # exits nonzero. Only suppress the duplicate for that same failed turn.
+    if not field_value(message, "is_error", False):
+        return False
+    try:
+        from claude_agent_sdk import ResultError
+    except ImportError:
+        return False
+    return (
+        isinstance(exc, ResultError)
+        and exc.data.get("is_error") is True
+        and all(
+            field_value(message, key) == exc.data.get(key)
+            for key in ("uuid", "session_id", "subtype", "terminal_reason", "errors", "result")
+        )
+    )
 
 
 def _translate_messages(
@@ -695,9 +735,20 @@ def _effective_permission_mode(permissions: PermissionProfile) -> str:
     return _permission_mode(permissions.mode)
 
 
-async def _client_response(client: Any, task: AgentTask) -> AsyncIterator[Any]:
+async def _client_response(
+    client: Any, task: AgentTask, *, wait_for_background_agents: bool
+) -> AsyncIterator[Any]:
     session_id = _client_session_id(task)
-    if not _supports_prompt_attribution(client):
+    attributed = _supports_prompt_attribution(client)
+    if wait_for_background_agents and (
+        not attributed or not callable(getattr(client, "receive_response", None))
+    ):
+        raise UnsupportedTaskInputError(
+            AgentRuntimeKind.CLAUDE_AGENT_SDK,
+            "wait_for_background_agents",
+            "waiting requires a client with prompt attribution and receive_response()",
+        )
+    if not attributed:
         await client.query(task.goal, session_id=session_id)
         receiver = getattr(client, "receive_response", None)
         if not callable(receiver):
@@ -719,7 +770,10 @@ async def _client_response(client: Any, task: AgentTask) -> AsyncIterator[Any]:
 
     await client.query(prompt(), session_id=session_id)
     matched = False
-    async for message in client.receive_messages():
+    response = (
+        client.receive_response() if wait_for_background_agents else client.receive_messages()
+    )
+    async for message in response:
         # Only the first assistant message or stream event after an attribution
         # change has IDs. The terminal result may be the first matching message.
         primary = field_value(message, "user_message_uuid")
@@ -730,6 +784,11 @@ async def _client_response(client: Any, task: AgentTask) -> AsyncIterator[Any]:
         if _message_type(message) not in {"ResultMessage", "result"}:
             continue
         if matched:
+            if wait_for_background_agents:
+                # The SDK keeps reading until idle. Later turns must not overwrite
+                # the submitted prompt's output, usage, or terminal status.
+                async for _ in response:
+                    pass
             return
         origin = field_value(message, "origin")
         if len(ids) >= 64 or (

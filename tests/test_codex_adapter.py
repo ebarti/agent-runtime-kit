@@ -1261,20 +1261,21 @@ async def test_codex_collects_only_active_turn_notifications(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("error_info", "requires_scoped_limits"),
+    ("error_info", "minimum_version"),
     [
-        ("apiKeySpendLimitExceeded", True),
-        ("projectSpendLimitExceeded", True),
-        ("organizationSpendLimitExceeded", True),
-        ({"httpConnectionFailed": {"httpStatusCode": 502}}, False),
+        ("apiKeySpendLimitExceeded", "0.172.0"),
+        ("projectSpendLimitExceeded", "0.172.0"),
+        ("organizationSpendLimitExceeded", "0.172.0"),
+        ("gatewaySpendLimitExceeded", "0.178.0"),
+        ({"httpConnectionFailed": {"httpStatusCode": 502}}, None),
     ],
 )
 async def test_codex_preserves_terminal_wire_error(
-    monkeypatch: pytest.MonkeyPatch, error_info: object, requires_scoped_limits: bool
+    monkeypatch: pytest.MonkeyPatch, error_info: object, minimum_version: str | None
 ) -> None:
     wire = pytest.importorskip("openai_codex.generated.v2_all")
-    if requires_scoped_limits and Version(version("openai-codex")) < Version("0.172.0"):
-        pytest.skip("Scoped spend limits were introduced in Codex SDK 0.172.0")
+    if minimum_version and Version(version("openai-codex")) < Version(minimum_version):
+        pytest.skip(f"This spend limit requires Codex SDK {minimum_version} or later")
     notification = wire.TurnCompletedNotification.model_validate(
         {
             "threadId": "thread-new",

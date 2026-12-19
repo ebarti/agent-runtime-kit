@@ -5,6 +5,29 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- Reused Claude clients can opt into `wait_for_background_agents=True` with
+  SDK `0.2.194` or later. Background follow-ups stay separate from the
+  submitted prompt's output and usage.
+
+### Changed
+
+- The Claude extra now requires SDK `0.2.190` or later for its CLI argument
+  handling. The tested SDK is `0.2.200` with Claude Code `2.1.353`. Some
+  read-only Bash commands now require explicit permission, and a custom
+  `CLAUDE_CONFIG_DIR` no longer loads `~/.claude` instructions automatically.
+- Updated the tested Codex SDK and its required CLI to `0.179.0` and widened
+  the SDK range to `>=0.157.1,<0.180`. The existing error metadata also
+  carries `gatewaySpendLimitExceeded`.
+
+### Fixed
+
+- A one-shot Claude task that reports a terminal error before exiting now
+  returns its failed result with the provider's error, usage, and session ID.
+
 ## 0.5.8 - 2026-12-01
 
 ### Changed

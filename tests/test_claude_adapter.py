@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
 import pytest
+from packaging.version import Version
 
 from agent_runtime_kit import (
     AgentRuntimeKind,
@@ -134,13 +136,17 @@ def result_message(**extra: Any) -> dict:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("marker_on_assistant", [True, False])
+@pytest.mark.parametrize("wait_for_background_agents", [False, True])
 async def test_reused_claude_client_returns_only_the_submitted_prompt(
-    marker_on_assistant: bool,
+    marker_on_assistant: bool, wait_for_background_agents: bool
 ) -> None:
     sdk = pytest.importorskip("claude_agent_sdk")
     if not hasattr(sdk.ResultMessage, "user_message_uuids"):
         pytest.skip("installed Claude SDK predates prompt attribution")
+    if wait_for_background_agents and Version(version("claude-agent-sdk")) < Version("0.2.194"):
+        pytest.skip("installed Claude SDK predates background waiting")
     sent_ids = []
+    drained_ids = []
 
     def sdk_result(text, **fields):
         return sdk.ResultMessage(
@@ -184,11 +190,23 @@ async def test_reused_claude_client_returns_only_the_submitted_prompt(
                 )
             yield sdk_result(
                 "answer",
+                usage={"input_tokens": 13},
                 user_message_uuid="another",
                 user_message_uuids=["another", self.prompt_id],
                 origin={"kind": "task-notification"},
             )
-            pytest.fail("read past the matching result")
+            if not wait_for_background_agents:
+                pytest.fail("read past the matching result")
+
+        async def receive_response(self):
+            assert self.options.wait_for_background_agents is True
+            async for message in self.receive_messages():
+                yield message
+            yield sdk.AssistantMessage(content=[sdk.TextBlock("follow-up")], model="model")
+            yield sdk_result(
+                "follow-up", origin={"kind": "task-notification"}, usage={"input_tokens": 42}
+            )
+            drained_ids.append(self.prompt_id)
 
     sink = RecordingEventSink()
     async with ClaudeAgentRuntime(
@@ -196,17 +214,52 @@ async def test_reused_claude_client_returns_only_the_submitted_prompt(
         options_cls=sdk.ClaudeAgentOptions,
         client_cls=InterleavedClient,
         reuse_process=True,
+        wait_for_background_agents=wait_for_background_agents,
     ) as runtime:
         for _ in range(2):
             result = await runtime.run(
                 AgentTask(goal="my question", session_id="session-1", event_sink=sink)
             )
             assert result.output == "answer"
+            assert result.usage.input_tokens == 13
     assert len(set(sent_ids)) == 2
+    assert drained_ids == (sent_ids if wait_for_background_agents else [])
     deltas = [
         e["attributes"]["text_delta"] for e in sink.events if e["name"] == "agent.output.delta"
     ]
     assert deltas == ["answer", "answer"]
+
+
+def test_claude_background_wait_requires_reusable_client() -> None:
+    with pytest.raises(ValueError, match="reuse_process=True"):
+        ClaudeAgentRuntime(wait_for_background_agents=True)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("supports_option", [True, False])
+async def test_claude_background_wait_requires_sdk_support_before_submission(
+    supports_option: bool,
+) -> None:
+    @dataclass
+    class WaitOptions(FakeClaudeOptions):
+        wait_for_background_agents: bool = False
+
+    runtime = ClaudeAgentRuntime(
+        query_func=make_query([]),
+        options_cls=WaitOptions if supports_option else FakeClaudeOptions,
+        client_cls=FakeClaudeClient,
+        reuse_process=True,
+        wait_for_background_agents=True,
+    )
+    with pytest.raises(UnsupportedTaskInputError) as exc_info:
+        await runtime.run(AgentTask(goal="test"))
+    assert exc_info.value.field == "wait_for_background_agents"
+    if supports_option:
+        # A client that cannot attribute prompts must be evicted before query().
+        (client,) = FakeClaudeClient.instances
+        assert client.closed and not client.queries
+    else:
+        assert not FakeClaudeClient.instances
 
 
 @pytest.mark.asyncio
@@ -1093,6 +1146,51 @@ async def test_claude_failed_uses_errors_list() -> None:
 
     assert result.finish_reason == "failed"
     assert result.error == "nope; stop"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exit_kind", ["reported", "different-turn", "transport", "startup"])
+async def test_claude_preserves_reported_failure_on_cli_exit(exit_kind: str) -> None:
+    sdk = pytest.importorskip("claude_agent_sdk")
+    frame = {
+        "subtype": "error_during_execution",
+        "duration_ms": 1,
+        "duration_api_ms": 1,
+        "is_error": True,
+        "num_turns": 2,
+        "session_id": "session-1",
+        "uuid": "result-1",
+        "errors": ["Action could not be checked"],
+        "usage": {"input_tokens": 19},
+    }
+    error_data = {"type": "result", **frame}
+    if exit_kind == "different-turn":
+        error_data["uuid"] = "result-2"
+    exc = (
+        sdk.ProcessError("transport failed", exit_code=1)
+        if exit_kind == "transport"
+        else sdk.ResultError("CLI exited", data=error_data, exit_code=1)
+    )
+
+    async def query(**kwargs):
+        if exit_kind != "startup":
+            yield sdk.ResultMessage(**frame)
+        raise exc
+
+    sink = RecordingEventSink()
+    runtime = ClaudeAgentRuntime(query_func=query, options_cls=FakeClaudeOptions)
+    task = AgentTask(goal="test", event_sink=sink, output_schema={"type": "object"})
+    if exit_kind == "reported":
+        result = await runtime.run(task)
+        assert result.finish_reason == "failed"
+        assert result.error == "Action could not be checked"
+        assert (result.session_id, result.rounds, result.usage.input_tokens) == ("session-1", 2, 19)
+        assert not result.parsed_output_available
+    else:
+        with pytest.raises(type(exc)) as failure:
+            await runtime.run(task)
+        assert failure.value is exc
+    assert [event["name"] for event in sink.events] == ["agent.task.started", "agent.task.failed"]
 
 
 @pytest.mark.asyncio
