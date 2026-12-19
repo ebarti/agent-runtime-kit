@@ -66,17 +66,17 @@ COMPATIBILITY_MANIFEST: tuple[RuntimeCompatibility, ...] = (
         package="claude-agent-sdk",
         module="claude_agent_sdk",
         version_specifier=">=0.2.190,<0.3",
-        tested_version="0.2.190",
+        tested_version="0.2.200",
     ),
     RuntimeCompatibility(
         kind=AgentRuntimeKind.CODEX_AGENT_SDK,
         extra="codex",
         package="openai-codex",
         module="openai_codex",
-        version_specifier=">=0.157.1,<0.176",
-        tested_version="0.175.0",
+        version_specifier=">=0.157.1,<0.180",
+        tested_version="0.179.0",
         tested_runtime_dependencies=(
-            PackageVersion(package="openai-codex-cli-bin", version="0.175.0"),
+            PackageVersion(package="openai-codex-cli-bin", version="0.179.0"),
         ),
     ),
     RuntimeCompatibility(

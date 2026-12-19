@@ -126,7 +126,12 @@ If a one-shot query yields a failed turn and raises the corresponding SDK
 usage, and session ID. Startup and transport errors propagate to the caller.
 The effective vendor `permission_mode` is reported in
 `AgentResult.metadata["permission_mode"]`.
-`permissions.network` has no SDK surface and is rejected with a typed error.
+Claude's sandbox settings apply to Bash commands. They cannot enforce a
+network policy across all tools, so the adapter rejects `permissions.network`.
+Starting with Claude Code 2.1.347, some read-only Bash commands that use shell
+syntax require explicit permission. The adapter leaves the task's allow list
+unchanged. If you set `CLAUDE_CONFIG_DIR`, that CLI version also stops loading
+instructions from `~/.claude` automatically.
 Claude auth is provider-owned: use Anthropic API key auth, or configure
 third-party provider modes through Claude Code environment/settings such as
 `CLAUDE_CODE_USE_BEDROCK=1` with the AWS SDK credential chain,
@@ -161,6 +166,17 @@ result, including when a background turn takes in that prompt. An ambiguous
 terminal result raises `AgentRuntimeError`. Older SDKs use their single-response
 iterator.
 
+With Claude Agent SDK 0.2.194 or later, use
+`ClaudeAgentRuntime(reuse_process=True, wait_for_background_agents=True)`
+to let background agents finish before the client is reused or disconnected.
+The adapter reads the SDK response through its idle boundary and returns only
+the submitted prompt's output, tool events, status, and usage. By default it
+returns as soon as the matching result arrives. The wait excludes background
+shell commands and can be unbounded while an agent is running. Set an
+`AgentTask.deadline` to limit the wait. The SDK needs session-state events
+from Claude Code 2.1.284 or later to observe idle. One-shot queries already
+read their stream to the end and reject this client-only option.
+
 Pass `ClaudeAgentRuntime(verbatim_prompts=True)` when goals contain composed
 or third-party text. This opts into the SDK's literal prompt delivery: `@path`
 mentions and slash commands are not expanded or dispatched. The default stays
@@ -184,6 +200,7 @@ escalate beyond the sandbox), `DEFAULT`/`PERMISSIVE` → `auto_review`
 and the SDK's `codexErrorInfo` is available as a JSON value in
 `AgentResult.metadata["codex_error_info"]` when supplied. Codex 0.172.0 identifies
 API key, project, and organization spend limits with distinct error codes.
+Codex 0.178.0 also reports gateway limits as `gatewaySpendLimitExceeded`.
 SDK setup and transport failures raise exceptions.
 
 Tool audits use the SDK's completed item notifications for command executions,
